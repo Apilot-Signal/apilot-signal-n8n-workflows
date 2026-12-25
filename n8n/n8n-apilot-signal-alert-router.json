@@ -3,20 +3,20 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## Apilot Signal Alert Router (HMAC-SHA256 Verified)\n\nThis workflow receives signed JSON webhooks from **Apilot Signal**, verifies the `X-Apilot-Signature` HMAC-SHA256 digest over the exact raw request bytes with a 5-minute replay window, and routes Amazon marketplace alerts by live signal category:\n\n- **Critical / Buy Box / Sellers (`buybox`, `sellers`, `seller`, or `severity=critical`):** dispatches to Slack and an incident tracker webhook.\n- **MAP Violations (`map`):** forwards to a MAP compliance review queue.\n- **Catalog, BSR, Keyword & Review Diffs (`listing`, `bsr`, `keyword`, `reviews`):** logs to an audit webhook or spreadsheet relay.\n\n### Setup (n8n Cloud & Self-Hosted 2.0 Ready)\n1. Open **Verify HMAC-SHA256 & Normalize** and replace `REPLACE_WITH_APILOT_WEBHOOK_SECRET` with your channel signing secret from **Apilot Signal -> Settings -> Delivery Channels**.\n2. Open **Destination Config** and replace the four `REPLACE_WITH_...` destination webhook URLs.\n3. Confirm **Options -> Raw Body** stays enabled on **Apilot Signed Webhook**, activate the workflow, and paste the Production URL into Apilot Signal.\n\nGuide: https://apilot.co/amazon-n8n-make-webhook-automation | Blueprints & test script: https://github.com/Apilot-Signal/apilot-signal-n8n-workflows",
-        "height": 420,
-        "width": 520,
-        "color": 4
+        "content": "## Apilot Signal Alert Router (HMAC-SHA256 Verified)\n\n### How it works\nThis workflow receives signed JSON webhooks from **Apilot Signal**, verifies the `X-Apilot-Signature` HMAC-SHA256 digest over the exact raw request bytes with a 5-minute replay window, and routes Amazon marketplace alerts by live signal category:\n\n- **Critical / Buy Box / Sellers (`buybox`, `sellers`, `seller`, or `severity=critical`):** dispatches to Slack and an incident tracker webhook.\n- **MAP Violations (`map`):** forwards to a MAP compliance review queue.\n- **Catalog, BSR, Keyword & Review Diffs (`listing`, `bsr`, `keyword`, `reviews`):** logs to an audit webhook or spreadsheet relay.\n\n### Setup\n1. Open **Workflow Config** and replace `REPLACE_WITH_APILOT_WEBHOOK_SECRET` plus the four `https://example.com/replace-...` destination webhook URLs.\n2. Confirm **Options -> Raw Body** stays enabled on **Apilot Signed Webhook** and **Include Binary** stays enabled on **Workflow Config**.\n3. Activate the workflow and paste the Production Webhook URL into **Apilot Signal -> Settings -> Delivery Channels**.\n\nGuide: https://apilot.co/amazon-n8n-make-webhook-automation | Blueprints & test script: https://github.com/Apilot-Signal/apilot-signal-n8n-workflows",
+        "height": 440,
+        "width": 560,
+        "color": 3
       },
       "id": "a1000001-0001-4001-8001-000000000010",
       "name": "Sticky Note - Overview",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
-      "position": [160, -140]
+      "position": [160, -160]
     },
     {
       "parameters": {
-        "content": "### 1. Receive & Verify HMAC-SHA256\nKeep **Raw Body** enabled on the webhook node. The Code node validates `X-Apilot-Timestamp` (within 300s), `X-Apilot-Event-Id`, and `X-Apilot-Signature` over `timestamp.event_id.raw_body` using constant-time comparison.",
+        "content": "### 1. Receive & Configure\nKeep **Raw Body** enabled on the webhook node. Edit your signing secret and target URLs once in **Workflow Config** (keeps binary raw bytes intact for HMAC).",
         "height": 260,
         "width": 540,
         "color": 7
@@ -29,7 +29,7 @@
     },
     {
       "parameters": {
-        "content": "### 2. Configure Targets & Route\nEdit your destination URLs once in **Destination Config**, then branch by live Apilot Signal category (`buybox`, `sellers`, `seller`, `map`, or fallback diffs).",
+        "content": "### 2. Verify HMAC-SHA256 & Route\nValidates `X-Apilot-Timestamp` (within 300s), `X-Apilot-Event-Id`, and `X-Apilot-Signature` over `timestamp.event_id.raw_body`, strips the secret from output, and routes by live category.",
         "height": 260,
         "width": 540,
         "color": 7
@@ -71,23 +71,18 @@
     },
     {
       "parameters": {
-        "mode": "runOnceForEachItem",
-        "jsCode": "const crypto = require('crypto');\n\n// Replace with your signing secret from Apilot Signal -> Settings -> Delivery Channels.\nconst APILOT_WEBHOOK_SECRET = 'REPLACE_WITH_APILOT_WEBHOOK_SECRET';\nif (!APILOT_WEBHOOK_SECRET || APILOT_WEBHOOK_SECRET === 'REPLACE_WITH_APILOT_WEBHOOK_SECRET') {\n  throw new Error('Set APILOT_WEBHOOK_SECRET in this Code node before activating.');\n}\n\nconst headers = Object.fromEntries(\n  Object.entries($json.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)])\n);\nconst timestamp = headers['x-apilot-timestamp'] || '';\nconst eventId = headers['x-apilot-event-id'] || '';\nconst signature = headers['x-apilot-signature'] || '';\n\nif (!timestamp || !eventId || !signature.startsWith('sha256=')) {\n  throw new Error('Missing required Apilot Signal webhook signature headers.');\n}\n\nconst tsNum = Number(timestamp);\nif (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {\n  throw new Error('Stale X-Apilot-Timestamp rejected (outside 5-minute replay window).');\n}\n\nif (!$binary || !$binary.data) {\n  throw new Error('Enable Raw Body on the webhook node so HMAC can hash the exact request bytes.');\n}\nconst rawBody = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n\nconst signedPayload = `${timestamp}.${eventId}.${rawBody}`;\nconst expected = 'sha256=' + crypto.createHmac('sha256', APILOT_WEBHOOK_SECRET).update(signedPayload, 'utf8').digest('hex');\nconst a = Buffer.from(expected, 'utf8');\nconst b = Buffer.from(signature, 'utf8');\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n  throw new Error('Invalid X-Apilot-Signature digest.');\n}\n\nconst payload = typeof $json.body === 'object' && $json.body !== null\n  ? $json.body\n  : JSON.parse(rawBody);\nconst evidence = payload.evidence && typeof payload.evidence === 'object' ? payload.evidence : {};\nconst marketplace = String(payload.marketplace || evidence.marketplace || 'US').toUpperCase();\nconst asin = String(payload.asin || evidence.asin || '');\n\nreturn {\n  json: {\n    verified: true,\n    event_id: payload.event_id || eventId,\n    signal: payload.signal || '',\n    category: String(payload.category || '').toLowerCase(),\n    severity: String(payload.severity || 'info').toLowerCase(),\n    marketplace,\n    asin,\n    headline: payload.headline || '',\n    old_value: payload.old_value ?? '',\n    new_value: payload.new_value ?? '',\n    evidence,\n    created_at: payload.created_at || new Date().toISOString(),\n    portal_url: 'https://apilot.co/alerts'\n  }\n};"
-      },
-      "id": "a1000001-0001-4001-8001-000000000002",
-      "name": "Verify HMAC-SHA256 & Normalize",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
-      "position": [480, 420]
-    },
-    {
-      "parameters": {
         "assignments": {
           "assignments": [
             {
+              "id": "cfg-webhook-secret",
+              "name": "apilot_webhook_secret",
+              "value": "REPLACE_WITH_APILOT_WEBHOOK_SECRET",
+              "type": "string"
+            },
+            {
               "id": "cfg-slack-critical",
               "name": "slack_critical_webhook_url",
-              "value": "https://hooks.slack.com/services/REPLACE/WITH/CRITICAL_WEBHOOK",
+              "value": "https://example.com/replace-with-slack-critical-webhook",
               "type": "string"
             },
             {
@@ -111,12 +106,25 @@
           ]
         },
         "includeOtherFields": true,
-        "options": {}
+        "options": {
+          "includeBinary": true
+        }
       },
       "id": "a1000001-0001-4001-8001-000000000008",
-      "name": "Destination Config",
+      "name": "Workflow Config",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
+      "position": [480, 420]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const crypto = require('crypto');\n\nconst secret = String($json.apilot_webhook_secret || '').trim();\nif (!secret || secret === 'REPLACE_WITH_APILOT_WEBHOOK_SECRET') {\n  throw new Error('Set apilot_webhook_secret in the Workflow Config node before activating.');\n}\n\nconst headers = Object.fromEntries(\n  Object.entries($json.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)])\n);\nconst timestamp = headers['x-apilot-timestamp'] || '';\nconst eventId = headers['x-apilot-event-id'] || '';\nconst signature = headers['x-apilot-signature'] || '';\n\nif (!timestamp || !eventId || !signature.startsWith('sha256=')) {\n  throw new Error('Missing required Apilot Signal webhook signature headers.');\n}\n\nconst tsNum = Number(timestamp);\nif (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {\n  throw new Error('Stale X-Apilot-Timestamp rejected (outside 5-minute replay window).');\n}\n\nif (!$binary || !$binary.data) {\n  throw new Error('Enable Raw Body on the webhook node and Include Binary on Workflow Config.');\n}\nconst rawBody = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n\nconst signedPayload = `${timestamp}.${eventId}.${rawBody}`;\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(signedPayload, 'utf8').digest('hex');\nconst a = Buffer.from(expected, 'utf8');\nconst b = Buffer.from(signature, 'utf8');\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n  throw new Error('Invalid X-Apilot-Signature digest.');\n}\n\nconst payload = typeof $json.body === 'object' && $json.body !== null\n  ? $json.body\n  : JSON.parse(rawBody);\nconst evidence = payload.evidence && typeof payload.evidence === 'object' ? payload.evidence : {};\nconst marketplace = String(payload.marketplace || evidence.marketplace || 'US').toUpperCase();\nconst asin = String(payload.asin || evidence.asin || '');\n\nreturn {\n  json: {\n    verified: true,\n    event_id: payload.event_id || eventId,\n    signal: payload.signal || '',\n    category: String(payload.category || '').toLowerCase(),\n    severity: String(payload.severity || 'info').toLowerCase(),\n    marketplace,\n    asin,\n    headline: payload.headline || '',\n    old_value: payload.old_value ?? '',\n    new_value: payload.new_value ?? '',\n    evidence,\n    created_at: payload.created_at || new Date().toISOString(),\n    portal_url: 'https://apilot.co/alerts',\n    slack_critical_webhook_url: $json.slack_critical_webhook_url,\n    incident_tracker_webhook_url: $json.incident_tracker_webhook_url,\n    map_compliance_webhook_url: $json.map_compliance_webhook_url,\n    audit_log_webhook_url: $json.audit_log_webhook_url\n  }\n};"
+      },
+      "id": "a1000001-0001-4001-8001-000000000002",
+      "name": "Verify HMAC-SHA256 & Normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
       "position": [800, 420]
     },
     {
@@ -270,6 +278,17 @@
       "main": [
         [
           {
+            "node": "Workflow Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Workflow Config": {
+      "main": [
+        [
+          {
             "node": "Verify HMAC-SHA256 & Normalize",
             "type": "main",
             "index": 0
@@ -278,17 +297,6 @@
       ]
     },
     "Verify HMAC-SHA256 & Normalize": {
-      "main": [
-        [
-          {
-            "node": "Destination Config",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Destination Config": {
       "main": [
         [
           {
@@ -334,7 +342,7 @@
     "executionOrder": "v1"
   },
   "meta": {
-    "template": "apilot-signal-alert-router-v2",
+    "template": "apilot-signal-alert-router-v3",
     "docs_url": "https://apilot.co/amazon-n8n-make-webhook-automation"
   }
 }
