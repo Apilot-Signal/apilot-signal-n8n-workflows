@@ -1,0 +1,343 @@
+{
+  "name": "Apilot Signal - Signed Webhook Router (Make.com Blueprint)",
+  "flow": [
+    {
+      "id": 1,
+      "module": "gateway:CustomWebHook",
+      "version": 1,
+      "parameters": {
+        "hook": 0,
+        "maxResults": 1
+      },
+      "mapper": {},
+      "metadata": {
+        "designer": {
+          "x": 0,
+          "y": 0
+        },
+        "notes": "After import, open this Custom Webhook and enable Get request headers plus JSON pass-through. Pass-through keeps the raw body in value so HMAC can hash the exact bytes Apilot Signal signed."
+      }
+    },
+    {
+      "id": 2,
+      "module": "util:SetVariables",
+      "version": 1,
+      "parameters": {},
+      "mapper": {
+        "variables": [
+          {
+            "name": "raw_body",
+            "value": "{{ifempty(1.value; 1.rawBody)}}"
+          },
+          {
+            "name": "timestamp",
+            "value": "{{1.headers.`X-Apilot-Timestamp`}}"
+          },
+          {
+            "name": "event_id_header",
+            "value": "{{1.headers.`X-Apilot-Event-Id`}}"
+          },
+          {
+            "name": "received_signature",
+            "value": "{{1.headers.`X-Apilot-Signature`}}"
+          },
+          {
+            "name": "expected_signature",
+            "value": "sha256={{sha256(1.headers.`X-Apilot-Timestamp` + \".\" + 1.headers.`X-Apilot-Event-Id` + \".\" + ifempty(1.value; 1.rawBody); \"hex\"; \"REPLACE_WITH_APILOT_WEBHOOK_SECRET\"; \"text\")}}"
+          }
+        ],
+        "scope": "roundtrip"
+      },
+      "metadata": {
+        "designer": {
+          "x": 300,
+          "y": 0
+        },
+        "notes": "Computes HMAC-SHA256 over timestamp.event_id.raw_body. Replace REPLACE_WITH_APILOT_WEBHOOK_SECRET with the channel signing secret."
+      }
+    },
+    {
+      "id": 3,
+      "module": "json:ParseJSON",
+      "version": 1,
+      "parameters": {},
+      "mapper": {
+        "json": "{{2.raw_body}}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 600,
+          "y": 0
+        },
+        "notes": "Parses the verified raw JSON body into event fields."
+      }
+    },
+    {
+      "id": 4,
+      "module": "util:SetVariables",
+      "version": 1,
+      "parameters": {},
+      "mapper": {
+        "variables": [
+          {
+            "name": "event_id",
+            "value": "{{ifempty(3.event_id; 2.event_id_header)}}"
+          },
+          {
+            "name": "marketplace",
+            "value": "{{ifempty(3.marketplace; ifempty(3.evidence.marketplace; \"US\"))}}"
+          },
+          {
+            "name": "asin",
+            "value": "{{ifempty(3.asin; 3.evidence.asin)}}"
+          },
+          {
+            "name": "category",
+            "value": "{{lower(3.category)}}"
+          },
+          {
+            "name": "severity",
+            "value": "{{lower(3.severity)}}"
+          },
+          {
+            "name": "signal",
+            "value": "{{3.signal}}"
+          },
+          {
+            "name": "headline",
+            "value": "{{3.headline}}"
+          },
+          {
+            "name": "old_value",
+            "value": "{{3.old_value}}"
+          },
+          {
+            "name": "new_value",
+            "value": "{{3.new_value}}"
+          },
+          {
+            "name": "created_at",
+            "value": "{{3.created_at}}"
+          },
+          {
+            "name": "portal_url",
+            "value": "https://apilot.co/alerts"
+          }
+        ],
+        "scope": "roundtrip"
+      },
+      "metadata": {
+        "designer": {
+          "x": 900,
+          "y": 0
+        }
+      }
+    },
+    {
+      "id": 5,
+      "module": "builtin:BasicRouter",
+      "version": 1,
+      "filter": {
+        "name": "Verify X-Apilot-Signature",
+        "conditions": [
+          [
+            {
+              "a": "{{2.received_signature}}",
+              "b": "{{2.expected_signature}}",
+              "o": "text:equal"
+            }
+          ]
+        ]
+      },
+      "routes": [
+        {
+          "flow": [
+            {
+              "id": 6,
+              "module": "http:ActionSendData",
+              "version": 3,
+              "filter": {
+                "name": "Critical / Buy Box / Sellers / MAP",
+                "conditions": [
+                  [
+                    {
+                      "a": "{{4.severity}}",
+                      "b": "critical",
+                      "o": "text:equal"
+                    }
+                  ],
+                  [
+                    {
+                      "a": "{{4.category}}",
+                      "b": "buybox",
+                      "o": "text:equal"
+                    }
+                  ],
+                  [
+                    {
+                      "a": "{{4.category}}",
+                      "b": "sellers",
+                      "o": "text:equal"
+                    }
+                  ],
+                  [
+                    {
+                      "a": "{{4.category}}",
+                      "b": "seller",
+                      "o": "text:equal"
+                    }
+                  ],
+                  [
+                    {
+                      "a": "{{4.category}}",
+                      "b": "map",
+                      "o": "text:equal"
+                    }
+                  ]
+                ]
+              },
+              "mapper": {
+                "url": "https://hooks.slack.com/services/REPLACE/WITH/SLACK_WEBHOOK",
+                "method": "post",
+                "headers": [
+                  {
+                    "name": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "bodyType": "raw",
+                "contentType": "application/json",
+                "data": "{\"text\":\"[{{upper(4.severity)}}] {{4.marketplace}} {{4.asin}}: {{4.headline}} | Old: {{4.old_value}} -> New: {{4.new_value}} | {{4.portal_url}}\"}"
+              },
+              "metadata": {
+                "designer": {
+                  "x": 1500,
+                  "y": -140
+                }
+              }
+            },
+            {
+              "id": 7,
+              "module": "http:ActionSendData",
+              "version": 3,
+              "mapper": {
+                "url": "https://example.com/replace-with-ticket-webhook",
+                "method": "post",
+                "headers": [
+                  {
+                    "name": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "bodyType": "raw",
+                "contentType": "application/json",
+                "data": "{\"event_id\":\"{{4.event_id}}\",\"marketplace\":\"{{4.marketplace}}\",\"asin\":\"{{4.asin}}\",\"signal\":\"{{4.signal}}\",\"severity\":\"{{4.severity}}\",\"headline\":\"{{4.headline}}\",\"old_value\":\"{{4.old_value}}\",\"new_value\":\"{{4.new_value}}\",\"created_at\":\"{{4.created_at}}\",\"portal_url\":\"{{4.portal_url}}\"}"
+              },
+              "metadata": {
+                "designer": {
+                  "x": 1800,
+                  "y": -140
+                }
+              }
+            }
+          ]
+        },
+        {
+          "flow": [
+            {
+              "id": 8,
+              "module": "google-sheets:addRow",
+              "version": 2,
+              "filter": {
+                "name": "Standard Catalog, Keyword, Listing & Review Diffs",
+                "conditions": [
+                  [
+                    {
+                      "a": "{{4.category}}",
+                      "b": "buybox",
+                      "o": "text:notequal"
+                    },
+                    {
+                      "a": "{{4.category}}",
+                      "b": "sellers",
+                      "o": "text:notequal"
+                    },
+                    {
+                      "a": "{{4.category}}",
+                      "b": "seller",
+                      "o": "text:notequal"
+                    },
+                    {
+                      "a": "{{4.category}}",
+                      "b": "map",
+                      "o": "text:notequal"
+                    }
+                  ]
+                ]
+              },
+              "parameters": {
+                "__IMTCONN__": 0
+              },
+              "mapper": {
+                "from": "drive",
+                "mode": "select",
+                "spreadsheetId": "REPLACE_WITH_SPREADSHEET_ID",
+                "sheetId": "Sheet1",
+                "includesHeaders": true,
+                "values": {
+                  "0": "{{4.created_at}}",
+                  "1": "{{4.event_id}}",
+                  "2": "{{4.marketplace}}",
+                  "3": "{{4.asin}}",
+                  "4": "{{4.category}}",
+                  "5": "{{4.signal}}",
+                  "6": "{{4.severity}}",
+                  "7": "{{4.headline}}",
+                  "8": "{{4.old_value}}",
+                  "9": "{{4.new_value}}",
+                  "10": "{{4.portal_url}}"
+                }
+              },
+              "metadata": {
+                "designer": {
+                  "x": 1500,
+                  "y": 140
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "metadata": {
+        "designer": {
+          "x": 1200,
+          "y": 0
+        }
+      }
+    }
+  ],
+  "metadata": {
+    "instant": true,
+    "version": 1,
+    "scenario": {
+      "roundtrips": 1,
+      "maxErrors": 3,
+      "autoCommit": true,
+      "autoCommitTriggerLast": true,
+      "sequential": false,
+      "confidential": false,
+      "dataloss": false,
+      "dlq": false,
+      "freshVariables": false
+    },
+    "designer": {
+      "orphans": []
+    },
+    "docs_url": "https://apilot.co/amazon-n8n-make-webhook-automation",
+    "signature_headers": [
+      "X-Apilot-Timestamp",
+      "X-Apilot-Event-Id",
+      "X-Apilot-Signature"
+    ]
+  }
+}

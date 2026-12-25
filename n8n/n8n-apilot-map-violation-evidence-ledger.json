@@ -1,0 +1,128 @@
+{
+  "name": "Apilot Signal - MAP Violation Evidence Ledger",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "apilot-map-ledger",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "c3000003-0003-4003-8003-000000000001",
+      "name": "Apilot Signed Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        220,
+        320
+      ],
+      "webhookId": "apilot-map-violation-evidence-ledger"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const crypto = require('crypto');\n\nconst secret = $env.APILOT_WEBHOOK_SECRET || '';\nif (!secret) {\n  throw new Error('Set APILOT_WEBHOOK_SECRET in your n8n environment variables.');\n}\n\nconst items = $input.all();\nconst out = [];\n\nfor (let i = 0; i < items.length; i++) {\n  const item = items[i];\n  const json = item.json || {};\n  const headers = Object.fromEntries(\n    Object.entries(json.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)])\n  );\n  const timestamp = headers['x-apilot-timestamp'] || '';\n  const eventId = headers['x-apilot-event-id'] || '';\n  const signature = headers['x-apilot-signature'] || '';\n\n  if (!timestamp || !eventId || !signature.startsWith('sha256=')) {\n    throw new Error('Missing required Apilot Signal signature headers.');\n  }\n\n  const tsNum = Number(timestamp);\n  if (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {\n    throw new Error('Replay window exceeded for X-Apilot-Timestamp.');\n  }\n\n  if (!item.binary || !item.binary.data) {\n    throw new Error('Enable Raw Body on the webhook node so HMAC can hash the exact request bytes.');\n  }\n  const rawBody = (await this.helpers.getBinaryDataBuffer(i, 'data')).toString('utf8');\n\n  const expected = 'sha256=' + crypto\n    .createHmac('sha256', secret)\n    .update(`${timestamp}.${eventId}.${rawBody}`, 'utf8')\n    .digest('hex');\n  const a = Buffer.from(expected, 'utf8');\n  const b = Buffer.from(signature, 'utf8');\n  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n    throw new Error('Invalid X-Apilot-Signature.');\n  }\n\n  const payload = typeof json.body === 'object' && json.body !== null\n    ? json.body\n    : JSON.parse(rawBody);\n  const signal = String(payload.signal || '').toLowerCase();\n  const category = String(payload.category || '').toLowerCase();\n  if (category !== 'map' && !signal.includes('map') && !signal.includes('undercut')) {\n    continue;\n  }\n\n  const evidence = payload.evidence && typeof payload.evidence === 'object' ? payload.evidence : {};\n  const marketplace = String(payload.marketplace || evidence.marketplace || 'US').toUpperCase();\n  const asin = String(payload.asin || evidence.asin || '');\n  const hosts = {\n    US: 'www.amazon.com',\n    GB: 'www.amazon.co.uk',\n    CA: 'www.amazon.ca',\n    DE: 'www.amazon.de',\n    FR: 'www.amazon.fr',\n    IT: 'www.amazon.it',\n    ES: 'www.amazon.es'\n  };\n  const amazonHost = hosts[marketplace] || 'www.amazon.com';\n\n  out.push({\n    json: {\n      observed_utc: payload.created_at || new Date().toISOString(),\n      event_id: payload.event_id || eventId,\n      marketplace,\n      asin,\n      signal: payload.signal || '',\n      map_floor: payload.old_value ?? '',\n      observed_offer: payload.new_value ?? '',\n      headline: payload.headline || '',\n      seller_id: evidence.seller_id || evidence.merchant_id || '',\n      amazon_pdp_url: asin ? `https://${amazonHost}/dp/${asin}` : '',\n      portal_url: 'https://apilot.co/reports/map'\n    }\n  });\n}\n\nreturn out;"
+      },
+      "id": "c3000003-0003-4003-8003-000000000002",
+      "name": "Verify HMAC & Format MAP Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AIRTABLE_OR_SHEETS_LEDGER_URL }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.LEDGER_API_TOKEN || '' }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ fields: { ObservedUTC: $json.observed_utc, EventId: $json.event_id, Marketplace: $json.marketplace, ASIN: $json.asin, MapFloor: String($json.map_floor), ObservedOffer: String($json.observed_offer), SellerId: $json.seller_id, Headline: $json.headline, AmazonUrl: $json.amazon_pdp_url, PortalUrl: $json.portal_url } }) }}",
+        "options": {}
+      },
+      "id": "c3000003-0003-4003-8003-000000000003",
+      "name": "Append Compliance Ledger Row",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        760,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.COMPLIANCE_EMAIL_RELAY_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ to: $env.COMPLIANCE_EMAIL_TO || 'brand-ops@example.com', subject: `[MAP Breach] ${$json.marketplace} ${$json.asin} (${$json.observed_offer} vs ${$json.map_floor})`, text: `Observed UTC: ${$json.observed_utc}\\nEvent ID: ${$json.event_id}\\nASIN: ${$json.asin} (${$json.marketplace})\\nMAP Floor: ${$json.map_floor}\\nObserved Offer: ${$json.observed_offer}\\nSeller ID: ${$json.seller_id || 'check portal'}\\nHeadline: ${$json.headline}\\nPDP: ${$json.amazon_pdp_url}\\nApilot Signal: ${$json.portal_url}` }) }}",
+        "options": {}
+      },
+      "id": "c3000003-0003-4003-8003-000000000004",
+      "name": "Send Compliance Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        760,
+        420
+      ]
+    }
+  ],
+  "connections": {
+    "Apilot Signed Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC & Format MAP Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC & Format MAP Row": {
+      "main": [
+        [
+          {
+            "node": "Append Compliance Ledger Row",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Compliance Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "template": "apilot-map-violation-evidence-ledger-v1",
+    "docs_url": "https://apilot.co/amazon-n8n-make-webhook-automation",
+    "required_env": [
+      "APILOT_WEBHOOK_SECRET",
+      "AIRTABLE_OR_SHEETS_LEDGER_URL",
+      "COMPLIANCE_EMAIL_RELAY_URL",
+      "COMPLIANCE_EMAIL_TO"
+    ],
+    "optional_env": [
+      "LEDGER_API_TOKEN"
+    ]
+  }
+}
