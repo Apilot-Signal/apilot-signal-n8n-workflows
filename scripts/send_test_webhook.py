@@ -32,7 +32,7 @@ SAMPLES = {
     },
     "map": {
         "event_id": "sig_test_map_001",
-        "signal": "map.violation",
+        "signal": "price.undercut",
         "category": "map",
         "severity": "warning",
         "marketplace": "US",
@@ -45,16 +45,16 @@ SAMPLES = {
             "condition": "New",
         },
     },
-    "listing": {
-        "event_id": "sig_test_listing_001",
-        "signal": "listing.suppressed",
-        "category": "listing",
+    "suppression": {
+        "event_id": "sig_test_suppressed_001",
+        "signal": "buybox.suppressed",
+        "category": "buybox",
         "severity": "critical",
         "marketplace": "GB",
         "asin": "B0TEST5678",
-        "headline": "Product detail page flagged as search suppressed",
-        "old_value": "Active",
-        "new_value": "Search Suppressed",
+        "headline": "Buy Box suppressed on product detail page",
+        "old_value": "Brand Direct ($29.99)",
+        "new_value": "Buy Box Suppressed",
         "evidence": {
             "title": "Sample UK Listing",
         },

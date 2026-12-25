@@ -3,6 +3,58 @@
   "nodes": [
     {
       "parameters": {
+        "content": "## Apilot Signal Alert Router (HMAC-SHA256 Verified)\n\nThis workflow receives signed JSON webhooks from **Apilot Signal**, verifies the `X-Apilot-Signature` HMAC-SHA256 digest over the exact raw request bytes with a 5-minute replay window, and routes Amazon marketplace alerts by live signal category:\n\n- **Critical / Buy Box / Sellers (`buybox`, `sellers`, `seller`, or `severity=critical`):** dispatches to Slack and an incident tracker webhook.\n- **MAP Violations (`map`):** forwards to a MAP compliance review queue.\n- **Catalog, BSR, Keyword & Review Diffs (`listing`, `bsr`, `keyword`, `reviews`):** logs to an audit webhook or spreadsheet relay.\n\n### Setup (n8n Cloud & Self-Hosted 2.0 Ready)\n1. Open **Verify HMAC-SHA256 & Normalize** and replace `REPLACE_WITH_APILOT_WEBHOOK_SECRET` with your channel signing secret from **Apilot Signal -> Settings -> Delivery Channels**.\n2. Open **Destination Config** and replace the four `REPLACE_WITH_...` destination webhook URLs.\n3. Confirm **Options -> Raw Body** stays enabled on **Apilot Signed Webhook**, activate the workflow, and paste the Production URL into Apilot Signal.\n\nGuide: https://apilot.co/amazon-n8n-make-webhook-automation | Blueprints & test script: https://github.com/Apilot-Signal/apilot-signal-n8n-workflows",
+        "height": 420,
+        "width": 520,
+        "color": 4
+      },
+      "id": "a1000001-0001-4001-8001-000000000010",
+      "name": "Sticky Note - Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, -140]
+    },
+    {
+      "parameters": {
+        "content": "### 1. Receive & Verify HMAC-SHA256\nKeep **Raw Body** enabled on the webhook node. The Code node validates `X-Apilot-Timestamp` (within 300s), `X-Apilot-Event-Id`, and `X-Apilot-Signature` over `timestamp.event_id.raw_body` using constant-time comparison.",
+        "height": 260,
+        "width": 540,
+        "color": 7
+      },
+      "id": "a1000001-0001-4001-8001-000000000011",
+      "name": "Sticky Note - Step 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, 310]
+    },
+    {
+      "parameters": {
+        "content": "### 2. Configure Targets & Route\nEdit your destination URLs once in **Destination Config**, then branch by live Apilot Signal category (`buybox`, `sellers`, `seller`, `map`, or fallback diffs).",
+        "height": 260,
+        "width": 540,
+        "color": 7
+      },
+      "id": "a1000001-0001-4001-8001-000000000012",
+      "name": "Sticky Note - Step 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [740, 310]
+    },
+    {
+      "parameters": {
+        "content": "### 3. Dispatch Downstream\nConnect Slack, Jira/Linear, your MAP compliance queue, and your audit log receiver. Remove any branch you do not need.",
+        "height": 640,
+        "width": 320,
+        "color": 7
+      },
+      "id": "a1000001-0001-4001-8001-000000000013",
+      "name": "Sticky Note - Step 3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1320, 140]
+    },
+    {
+      "parameters": {
         "httpMethod": "POST",
         "path": "apilot-signal",
         "responseMode": "onReceived",
@@ -14,25 +66,58 @@
       "name": "Apilot Signed Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [
-        240,
-        360
-      ],
+      "position": [220, 420],
       "webhookId": "apilot-signal-alert-router"
     },
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "const crypto = require('crypto');\n\nconst secret = $env.APILOT_WEBHOOK_SECRET || '';\nif (!secret) {\n  throw new Error('Set APILOT_WEBHOOK_SECRET in your n8n environment variables.');\n}\n\nconst headers = Object.fromEntries(\n  Object.entries($json.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)])\n);\nconst timestamp = headers['x-apilot-timestamp'] || '';\nconst eventId = headers['x-apilot-event-id'] || '';\nconst signature = headers['x-apilot-signature'] || '';\n\nif (!timestamp || !eventId || !signature.startsWith('sha256=')) {\n  throw new Error('Missing required Apilot Signal webhook signature headers.');\n}\n\nconst tsNum = Number(timestamp);\nif (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {\n  throw new Error('Stale X-Apilot-Timestamp rejected (outside 5-minute replay window).');\n}\n\nif (!$binary || !$binary.data) {\n  throw new Error('Enable Raw Body on the webhook node so HMAC can hash the exact request bytes.');\n}\nconst rawBody = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n\nconst signedPayload = `${timestamp}.${eventId}.${rawBody}`;\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(signedPayload, 'utf8').digest('hex');\nconst a = Buffer.from(expected, 'utf8');\nconst b = Buffer.from(signature, 'utf8');\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n  throw new Error('Invalid X-Apilot-Signature digest.');\n}\n\nconst payload = typeof $json.body === 'object' && $json.body !== null\n  ? $json.body\n  : JSON.parse(rawBody);\nconst evidence = payload.evidence && typeof payload.evidence === 'object' ? payload.evidence : {};\nconst marketplace = String(payload.marketplace || evidence.marketplace || 'US').toUpperCase();\nconst asin = String(payload.asin || evidence.asin || '');\n\nreturn {\n  json: {\n    verified: true,\n    event_id: payload.event_id || eventId,\n    signal: payload.signal || '',\n    category: String(payload.category || '').toLowerCase(),\n    severity: String(payload.severity || 'info').toLowerCase(),\n    marketplace,\n    asin,\n    headline: payload.headline || '',\n    old_value: payload.old_value ?? '',\n    new_value: payload.new_value ?? '',\n    evidence,\n    created_at: payload.created_at || new Date().toISOString(),\n    portal_url: 'https://apilot.co/alerts'\n  }\n};"
+        "jsCode": "const crypto = require('crypto');\n\n// Replace with your signing secret from Apilot Signal -> Settings -> Delivery Channels.\nconst APILOT_WEBHOOK_SECRET = 'REPLACE_WITH_APILOT_WEBHOOK_SECRET';\nif (!APILOT_WEBHOOK_SECRET || APILOT_WEBHOOK_SECRET === 'REPLACE_WITH_APILOT_WEBHOOK_SECRET') {\n  throw new Error('Set APILOT_WEBHOOK_SECRET in this Code node before activating.');\n}\n\nconst headers = Object.fromEntries(\n  Object.entries($json.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)])\n);\nconst timestamp = headers['x-apilot-timestamp'] || '';\nconst eventId = headers['x-apilot-event-id'] || '';\nconst signature = headers['x-apilot-signature'] || '';\n\nif (!timestamp || !eventId || !signature.startsWith('sha256=')) {\n  throw new Error('Missing required Apilot Signal webhook signature headers.');\n}\n\nconst tsNum = Number(timestamp);\nif (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {\n  throw new Error('Stale X-Apilot-Timestamp rejected (outside 5-minute replay window).');\n}\n\nif (!$binary || !$binary.data) {\n  throw new Error('Enable Raw Body on the webhook node so HMAC can hash the exact request bytes.');\n}\nconst rawBody = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n\nconst signedPayload = `${timestamp}.${eventId}.${rawBody}`;\nconst expected = 'sha256=' + crypto.createHmac('sha256', APILOT_WEBHOOK_SECRET).update(signedPayload, 'utf8').digest('hex');\nconst a = Buffer.from(expected, 'utf8');\nconst b = Buffer.from(signature, 'utf8');\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n  throw new Error('Invalid X-Apilot-Signature digest.');\n}\n\nconst payload = typeof $json.body === 'object' && $json.body !== null\n  ? $json.body\n  : JSON.parse(rawBody);\nconst evidence = payload.evidence && typeof payload.evidence === 'object' ? payload.evidence : {};\nconst marketplace = String(payload.marketplace || evidence.marketplace || 'US').toUpperCase();\nconst asin = String(payload.asin || evidence.asin || '');\n\nreturn {\n  json: {\n    verified: true,\n    event_id: payload.event_id || eventId,\n    signal: payload.signal || '',\n    category: String(payload.category || '').toLowerCase(),\n    severity: String(payload.severity || 'info').toLowerCase(),\n    marketplace,\n    asin,\n    headline: payload.headline || '',\n    old_value: payload.old_value ?? '',\n    new_value: payload.new_value ?? '',\n    evidence,\n    created_at: payload.created_at || new Date().toISOString(),\n    portal_url: 'https://apilot.co/alerts'\n  }\n};"
       },
       "id": "a1000001-0001-4001-8001-000000000002",
       "name": "Verify HMAC-SHA256 & Normalize",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [
-        500,
-        360
-      ]
+      "position": [480, 420]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-slack-critical",
+              "name": "slack_critical_webhook_url",
+              "value": "https://hooks.slack.com/services/REPLACE/WITH/CRITICAL_WEBHOOK",
+              "type": "string"
+            },
+            {
+              "id": "cfg-incident",
+              "name": "incident_tracker_webhook_url",
+              "value": "https://example.com/replace-with-incident-webhook",
+              "type": "string"
+            },
+            {
+              "id": "cfg-map",
+              "name": "map_compliance_webhook_url",
+              "value": "https://example.com/replace-with-map-queue-webhook",
+              "type": "string"
+            },
+            {
+              "id": "cfg-audit",
+              "name": "audit_log_webhook_url",
+              "value": "https://example.com/replace-with-audit-log-webhook",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "a1000001-0001-4001-8001-000000000008",
+      "name": "Destination Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [800, 420]
     },
     {
       "parameters": {
@@ -104,28 +189,25 @@
                 "combinator": "or"
               },
               "renameOutput": true,
-              "outputKey": "MAP"
+              "outputKey": "MAP Violations"
             }
           ]
         },
         "options": {
           "fallbackOutput": "extra",
-          "renameFallbackOutput": "Catalog / BSR / Keywords / Reviews / Listing"
+          "renameFallbackOutput": "Catalog / BSR / Keywords / Reviews"
         }
       },
       "id": "a1000001-0001-4001-8001-000000000003",
       "name": "Route by Alert Category",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3,
-      "position": [
-        760,
-        360
-      ]
+      "position": [1060, 420]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.SLACK_CRITICAL_WEBHOOK_URL }}",
+        "url": "={{ $json.slack_critical_webhook_url }}",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ text: `[${$json.severity.toUpperCase()}] ${$json.marketplace} ${$json.asin}: ${$json.headline}\\nOld: ${$json.old_value} -> New: ${$json.new_value}\\nSignal: ${$json.signal} | Event: ${$json.event_id}\\nPortal: ${$json.portal_url}` }) }}",
@@ -135,15 +217,12 @@
       "name": "Slack Critical Alert",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [
-        1060,
-        180
-      ]
+      "position": [1380, 220]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.INCIDENT_TRACKER_WEBHOOK_URL }}",
+        "url": "={{ $json.incident_tracker_webhook_url }}",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ title: `[Apilot ${$json.marketplace}] ${$json.asin}: ${$json.signal}`, severity: $json.severity, description: `${$json.headline}\\nOld: ${$json.old_value}\\nNew: ${$json.new_value}\\nObserved: ${$json.created_at}\\nLink: ${$json.portal_url}`, external_id: $json.event_id }) }}",
@@ -153,33 +232,27 @@
       "name": "Jira / Linear Incident Webhook",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [
-        1060,
-        340
-      ]
+      "position": [1380, 360]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.MAP_COMPLIANCE_WEBHOOK_URL }}",
+        "url": "={{ $json.map_compliance_webhook_url }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ event_id: $json.event_id, observed_at: $json.created_at, marketplace: $json.marketplace, asin: $json.asin, signal: $json.signal, old_value: $json.old_value, new_value: $json.new_value, headline: $json.headline, portal_url: $json.portal_url }) }}",
+        "jsonBody": "={{ JSON.stringify({ event_id: $json.event_id, observed_at: $json.created_at, marketplace: $json.marketplace, asin: $json.asin, signal: $json.signal, old_value: $json.old_value, new_value: $json.new_value, headline: $json.headline, portal_url: 'https://apilot.co/reports/map' }) }}",
         "options": {}
       },
       "id": "a1000001-0001-4001-8001-000000000006",
-      "name": "MAP & Price Review Queue",
+      "name": "MAP Review Queue",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [
-        1060,
-        460
-      ]
+      "position": [1380, 500]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.SHEETS_OR_AUDIT_LOG_WEBHOOK_URL }}",
+        "url": "={{ $json.audit_log_webhook_url }}",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ event_id: $json.event_id, observed_at: $json.created_at, category: $json.category, signal: $json.signal, severity: $json.severity, marketplace: $json.marketplace, asin: $json.asin, headline: $json.headline, old_value: $json.old_value, new_value: $json.new_value, portal_url: $json.portal_url }) }}",
@@ -189,10 +262,7 @@
       "name": "Audit Log (Sheets / Postgres Proxy)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [
-        1060,
-        620
-      ]
+      "position": [1380, 640]
     }
   ],
   "connections": {
@@ -208,6 +278,17 @@
       ]
     },
     "Verify HMAC-SHA256 & Normalize": {
+      "main": [
+        [
+          {
+            "node": "Destination Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Destination Config": {
       "main": [
         [
           {
@@ -234,7 +315,7 @@
         ],
         [
           {
-            "node": "MAP & Price Review Queue",
+            "node": "MAP Review Queue",
             "type": "main",
             "index": 0
           }
@@ -253,14 +334,7 @@
     "executionOrder": "v1"
   },
   "meta": {
-    "template": "apilot-signal-alert-router-v1",
-    "docs_url": "https://apilot.co/amazon-n8n-make-webhook-automation",
-    "required_env": [
-      "APILOT_WEBHOOK_SECRET",
-      "SLACK_CRITICAL_WEBHOOK_URL",
-      "INCIDENT_TRACKER_WEBHOOK_URL",
-      "MAP_COMPLIANCE_WEBHOOK_URL",
-      "SHEETS_OR_AUDIT_LOG_WEBHOOK_URL"
-    ]
+    "template": "apilot-signal-alert-router-v2",
+    "docs_url": "https://apilot.co/amazon-n8n-make-webhook-automation"
   }
 }

@@ -3,6 +3,58 @@
   "nodes": [
     {
       "parameters": {
+        "content": "## Apilot Signal Buy Box & Hijacker Escalation\n\nThis workflow verifies **Apilot Signal** HMAC-SHA256 signed webhooks over the exact raw request bytes, filters specifically for Amazon Buy Box takeovers, unauthorized seller entries, and Buy Box suppressions, optionally enriches the alert with live offer counts via `GET /api/v1/products/{marketplace}/{asin}` (Scale plan), and dispatches a structured Slack Block Kit alert plus an on-call webhook.\n\n### Setup (n8n Cloud & Self-Hosted 2.0 Ready)\n1. Open **Verify HMAC & Filter Buy Box / Hijacker** and set `APILOT_WEBHOOK_SECRET` from **Apilot Signal -> Settings -> Delivery Channels**.\n2. Open **Destination Config** and fill `slack_escalation_webhook_url`, `ops_oncall_webhook_url`, and (optional, Scale plan only) `apilot_client_id` + `apilot_access_token`.\n3. Confirm **Options -> Raw Body** stays enabled on **Apilot Signed Webhook**, activate the workflow, and paste the Production URL into Apilot Signal.\n\nGuide: https://apilot.co/amazon-n8n-make-webhook-automation | Blueprints & test script: https://github.com/Apilot-Signal/apilot-signal-n8n-workflows",
+        "height": 380,
+        "width": 540,
+        "color": 4
+      },
+      "id": "b2000002-0002-4002-8002-000000000010",
+      "name": "Sticky Note - Overview",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, -140]
+    },
+    {
+      "parameters": {
+        "content": "### 1. Receive, Verify HMAC & Filter\nValidates `X-Apilot-Timestamp` (300s replay window), `X-Apilot-Event-Id`, and `X-Apilot-Signature` over raw bytes, then keeps only `buybox`, `sellers`, `seller`, and suppression signals.",
+        "height": 260,
+        "width": 540,
+        "color": 7
+      },
+      "id": "b2000002-0002-4002-8002-000000000011",
+      "name": "Sticky Note - Step 1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [160, 280]
+    },
+    {
+      "parameters": {
+        "content": "### 2. Configure & Optional REST Enrichment\nSet destination URLs and optional Scale REST API headers in **Destination Config**. The enrichment call has `continueOnFail` enabled so Automation workspaces still escalate cleanly.",
+        "height": 260,
+        "width": 760,
+        "color": 7
+      },
+      "id": "b2000002-0002-4002-8002-000000000012",
+      "name": "Sticky Note - Step 2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [740, 280]
+    },
+    {
+      "parameters": {
+        "content": "### 3. Escalate to Slack & On-Call\nDelivers formatted Slack Block Kit cards and a PagerDuty/on-call trigger payload deduplicated by `event_id`.",
+        "height": 380,
+        "width": 320,
+        "color": 7
+      },
+      "id": "b2000002-0002-4002-8002-000000000013",
+      "name": "Sticky Note - Step 3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1540, 220]
+    },
+    {
+      "parameters": {
         "httpMethod": "POST",
         "path": "apilot-buybox-escalation",
         "responseMode": "onReceived",
@@ -14,25 +66,64 @@
       "name": "Apilot Signed Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [
-        220,
-        320
-      ],
+      "position": [220, 390],
       "webhookId": "apilot-buybox-hijacker-escalation"
     },
     {
       "parameters": {
         "mode": "runOnceForAllItems",
-        "jsCode": "const crypto = require('crypto');\n\nconst secret = $env.APILOT_WEBHOOK_SECRET || '';\nif (!secret) {\n  throw new Error('Set APILOT_WEBHOOK_SECRET in your n8n environment variables.');\n}\n\nconst items = $input.all();\nconst out = [];\n\nfor (let i = 0; i < items.length; i++) {\n  const item = items[i];\n  const json = item.json || {};\n  const headers = Object.fromEntries(\n    Object.entries(json.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)])\n  );\n  const timestamp = headers['x-apilot-timestamp'] || '';\n  const eventId = headers['x-apilot-event-id'] || '';\n  const signature = headers['x-apilot-signature'] || '';\n\n  if (!timestamp || !eventId || !signature.startsWith('sha256=')) {\n    throw new Error('Missing required Apilot Signal signature headers.');\n  }\n\n  const tsNum = Number(timestamp);\n  if (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {\n    throw new Error('Replay window exceeded for X-Apilot-Timestamp.');\n  }\n\n  if (!item.binary || !item.binary.data) {\n    throw new Error('Enable Raw Body on the webhook node so HMAC can hash the exact request bytes.');\n  }\n  const rawBody = (await this.helpers.getBinaryDataBuffer(i, 'data')).toString('utf8');\n\n  const expected = 'sha256=' + crypto\n    .createHmac('sha256', secret)\n    .update(`${timestamp}.${eventId}.${rawBody}`, 'utf8')\n    .digest('hex');\n  const a = Buffer.from(expected, 'utf8');\n  const b = Buffer.from(signature, 'utf8');\n  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n    throw new Error('Invalid X-Apilot-Signature.');\n  }\n\n  const payload = typeof json.body === 'object' && json.body !== null\n    ? json.body\n    : JSON.parse(rawBody);\n  const evidence = payload.evidence && typeof payload.evidence === 'object' ? payload.evidence : {};\n  const signal = String(payload.signal || '').toLowerCase();\n  const category = String(payload.category || '').toLowerCase();\n  const isEscalation = (\n    category === 'buybox' ||\n    category === 'sellers' ||\n    category === 'seller' ||\n    signal.includes('hijack') ||\n    signal.includes('seller.entered') ||\n    signal.includes('buybox') ||\n    signal.includes('suppressed')\n  );\n  if (!isEscalation) {\n    continue;\n  }\n\n  const marketplace = String(payload.marketplace || evidence.marketplace || 'US').toUpperCase();\n  const asin = String(payload.asin || evidence.asin || '');\n  out.push({\n    json: {\n      event_id: payload.event_id || eventId,\n      signal: payload.signal || '',\n      category,\n      severity: String(payload.severity || 'critical').toLowerCase(),\n      marketplace,\n      asin,\n      headline: payload.headline || '',\n      old_value: payload.old_value ?? '',\n      new_value: payload.new_value ?? '',\n      evidence,\n      created_at: payload.created_at || new Date().toISOString(),\n      portal_url: 'https://apilot.co/alerts'\n    }\n  });\n}\n\nreturn out;"
+        "jsCode": "const crypto = require('crypto');\n\n// Replace with your signing secret from Apilot Signal -> Settings -> Delivery Channels.\nconst APILOT_WEBHOOK_SECRET = 'REPLACE_WITH_APILOT_WEBHOOK_SECRET';\nif (!APILOT_WEBHOOK_SECRET || APILOT_WEBHOOK_SECRET === 'REPLACE_WITH_APILOT_WEBHOOK_SECRET') {\n  throw new Error('Set APILOT_WEBHOOK_SECRET in this Code node before activating.');\n}\n\nconst items = $input.all();\nconst out = [];\n\nfor (let i = 0; i < items.length; i++) {\n  const item = items[i];\n  const json = item.json || {};\n  const headers = Object.fromEntries(\n    Object.entries(json.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)])\n  );\n  const timestamp = headers['x-apilot-timestamp'] || '';\n  const eventId = headers['x-apilot-event-id'] || '';\n  const signature = headers['x-apilot-signature'] || '';\n\n  if (!timestamp || !eventId || !signature.startsWith('sha256=')) {\n    throw new Error('Missing required Apilot Signal signature headers.');\n  }\n\n  const tsNum = Number(timestamp);\n  if (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {\n    throw new Error('Replay window exceeded for X-Apilot-Timestamp.');\n  }\n\n  if (!item.binary || !item.binary.data) {\n    throw new Error('Enable Raw Body on the webhook node so HMAC can hash the exact request bytes.');\n  }\n  const rawBody = (await this.helpers.getBinaryDataBuffer(i, 'data')).toString('utf8');\n\n  const expected = 'sha256=' + crypto\n    .createHmac('sha256', APILOT_WEBHOOK_SECRET)\n    .update(`${timestamp}.${eventId}.${rawBody}`, 'utf8')\n    .digest('hex');\n  const a = Buffer.from(expected, 'utf8');\n  const b = Buffer.from(signature, 'utf8');\n  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n    throw new Error('Invalid X-Apilot-Signature.');\n  }\n\n  const payload = typeof json.body === 'object' && json.body !== null\n    ? json.body\n    : JSON.parse(rawBody);\n  const evidence = payload.evidence && typeof payload.evidence === 'object' ? payload.evidence : {};\n  const signal = String(payload.signal || '').toLowerCase();\n  const category = String(payload.category || '').toLowerCase();\n  const isEscalation = (\n    category === 'buybox' ||\n    category === 'sellers' ||\n    category === 'seller' ||\n    signal.includes('hijack') ||\n    signal.includes('seller.entered') ||\n    signal.includes('buybox') ||\n    signal.includes('suppressed')\n  );\n  if (!isEscalation) {\n    continue;\n  }\n\n  const marketplace = String(payload.marketplace || evidence.marketplace || 'US').toUpperCase();\n  const asin = String(payload.asin || evidence.asin || '');\n  out.push({\n    json: {\n      event_id: payload.event_id || eventId,\n      signal: payload.signal || '',\n      category,\n      severity: String(payload.severity || 'critical').toLowerCase(),\n      marketplace,\n      asin,\n      headline: payload.headline || '',\n      old_value: payload.old_value ?? '',\n      new_value: payload.new_value ?? '',\n      evidence,\n      created_at: payload.created_at || new Date().toISOString(),\n      portal_url: 'https://apilot.co/alerts'\n    }\n  });\n}\n\nreturn out;"
       },
       "id": "b2000002-0002-4002-8002-000000000002",
       "name": "Verify HMAC & Filter Buy Box / Hijacker",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [
-        480,
-        320
-      ]
+      "position": [480, 390]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-slack-esc",
+              "name": "slack_escalation_webhook_url",
+              "value": "https://hooks.slack.com/services/REPLACE/WITH/ESCALATION_WEBHOOK",
+              "type": "string"
+            },
+            {
+              "id": "cfg-oncall",
+              "name": "ops_oncall_webhook_url",
+              "value": "https://events.pagerduty.com/v2/enqueue",
+              "type": "string"
+            },
+            {
+              "id": "cfg-routing-key",
+              "name": "ops_routing_key",
+              "value": "REPLACE_WITH_ONCALL_ROUTING_KEY",
+              "type": "string"
+            },
+            {
+              "id": "cfg-client-id",
+              "name": "apilot_client_id",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "cfg-access-token",
+              "name": "apilot_access_token",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "b2000002-0002-4002-8002-000000000007",
+      "name": "Destination Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [780, 390]
     },
     {
       "parameters": {
@@ -43,11 +134,11 @@
           "parameters": [
             {
               "name": "ClientId",
-              "value": "={{ $env.APILOT_CLIENT_ID || '' }}"
+              "value": "={{ $json.apilot_client_id || '' }}"
             },
             {
               "name": "AccessToken",
-              "value": "={{ $env.APILOT_ACCESS_TOKEN || '' }}"
+              "value": "={{ $json.apilot_access_token || '' }}"
             }
           ]
         },
@@ -57,30 +148,24 @@
       "name": "Enrich via Apilot REST API v1 (Optional Scale)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [
-        740,
-        320
-      ],
+      "position": [1040, 390],
       "continueOnFail": true
     },
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "const base = $('Verify HMAC & Filter Buy Box / Hijacker').item.json;\nconst enriched = $json && !$json.error ? $json : {};\nconst latestTitle = enriched.title || base.evidence.title || base.asin;\nconst offerCount = enriched.offer_count ?? base.evidence.offer_count ?? 'n/a';\n\nreturn {\n  json: {\n    ...base,\n    title: latestTitle,\n    offer_count: offerCount,\n    slack_blocks: [\n      {\n        type: 'header',\n        text: {\n          type: 'plain_text',\n          text: `Buy Box / Hijacker Alert: ${base.marketplace} ${base.asin}`\n        }\n      },\n      {\n        type: 'section',\n        fields: [\n          { type: 'mrkdwn', text: `*Signal:*\\n${base.signal}` },\n          { type: 'mrkdwn', text: `*Severity:*\\n${base.severity.toUpperCase()}` },\n          { type: 'mrkdwn', text: `*Previous:*\\n${base.old_value || 'n/a'}` },\n          { type: 'mrkdwn', text: `*Observed:*\\n${base.new_value || 'n/a'}` },\n          { type: 'mrkdwn', text: `*Offers:*\\n${offerCount}` },\n          { type: 'mrkdwn', text: `*Timestamp (UTC):*\\n${base.created_at}` }\n        ]\n      },\n      {\n        type: 'section',\n        text: {\n          type: 'mrkdwn',\n          text: `${base.headline}\\n<${base.portal_url}|Open in Apilot Signal>`\n        }\n      }\n    ]\n  }\n};"
+        "jsCode": "const base = $('Destination Config').item.json;\nconst enriched = $json && !$json.error ? $json : {};\nconst latestTitle = enriched.title || base.evidence.title || base.asin;\nconst offerCount = enriched.offer_count ?? base.evidence.offer_count ?? 'n/a';\n\nreturn {\n  json: {\n    ...base,\n    title: latestTitle,\n    offer_count: offerCount,\n    slack_blocks: [\n      {\n        type: 'header',\n        text: {\n          type: 'plain_text',\n          text: `Buy Box / Hijacker Alert: ${base.marketplace} ${base.asin}`\n        }\n      },\n      {\n        type: 'section',\n        fields: [\n          { type: 'mrkdwn', text: `*Signal:*\\n${base.signal}` },\n          { type: 'mrkdwn', text: `*Severity:*\\n${base.severity.toUpperCase()}` },\n          { type: 'mrkdwn', text: `*Previous:*\\n${base.old_value || 'n/a'}` },\n          { type: 'mrkdwn', text: `*Observed:*\\n${base.new_value || 'n/a'}` },\n          { type: 'mrkdwn', text: `*Offers:*\\n${offerCount}` },\n          { type: 'mrkdwn', text: `*Timestamp (UTC):*\\n${base.created_at}` }\n        ]\n      },\n      {\n        type: 'section',\n        text: {\n          type: 'mrkdwn',\n          text: `${base.headline}\\n<${base.portal_url}|Open Apilot Signal Alerts>`\n        }\n      }\n    ]\n  }\n};"
       },
       "id": "b2000002-0002-4002-8002-000000000004",
       "name": "Build Escalation Message",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [
-        1000,
-        320
-      ]
+      "position": [1300, 390]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.SLACK_ESCALATION_WEBHOOK_URL }}",
+        "url": "={{ $json.slack_escalation_webhook_url }}",
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ text: $json.headline, blocks: $json.slack_blocks }) }}",
@@ -90,28 +175,22 @@
       "name": "Slack Block Kit Escalation",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [
-        1260,
-        220
-      ]
+      "position": [1600, 310]
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "={{ $env.OPS_ONCALL_WEBHOOK_URL }}",
+        "url": "={{ $json.ops_oncall_webhook_url }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ routing_key: $env.OPS_ROUTING_KEY || 'apilot-signal', event_action: 'trigger', dedup_key: $json.event_id, payload: { summary: `[${$json.marketplace} ${$json.asin}] ${$json.headline}`, severity: $json.severity === 'critical' ? 'critical' : 'warning', source: 'apilot.co', timestamp: $json.created_at, custom_details: { signal: $json.signal, old_value: $json.old_value, new_value: $json.new_value, offer_count: $json.offer_count, portal_url: $json.portal_url } } }) }}",
+        "jsonBody": "={{ JSON.stringify({ routing_key: $json.ops_routing_key || 'apilot-signal', event_action: 'trigger', dedup_key: $json.event_id, payload: { summary: `[${$json.marketplace} ${$json.asin}] ${$json.headline}`, severity: $json.severity === 'critical' ? 'critical' : 'warning', source: 'apilot.co', timestamp: $json.created_at, custom_details: { signal: $json.signal, old_value: $json.old_value, new_value: $json.new_value, offer_count: $json.offer_count, portal_url: $json.portal_url } } }) }}",
         "options": {}
       },
       "id": "b2000002-0002-4002-8002-000000000006",
       "name": "On-Call / PagerDuty Webhook",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [
-        1260,
-        420
-      ]
+      "position": [1600, 470]
     }
   ],
   "connections": {
@@ -127,6 +206,17 @@
       ]
     },
     "Verify HMAC & Filter Buy Box / Hijacker": {
+      "main": [
+        [
+          {
+            "node": "Destination Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Destination Config": {
       "main": [
         [
           {
@@ -169,17 +259,7 @@
     "executionOrder": "v1"
   },
   "meta": {
-    "template": "apilot-buybox-hijacker-escalation-v1",
-    "docs_url": "https://apilot.co/amazon-n8n-make-webhook-automation",
-    "required_env": [
-      "APILOT_WEBHOOK_SECRET",
-      "SLACK_ESCALATION_WEBHOOK_URL",
-      "OPS_ONCALL_WEBHOOK_URL"
-    ],
-    "optional_env": [
-      "APILOT_CLIENT_ID",
-      "APILOT_ACCESS_TOKEN",
-      "OPS_ROUTING_KEY"
-    ]
+    "template": "apilot-buybox-hijacker-escalation-v2",
+    "docs_url": "https://apilot.co/amazon-n8n-make-webhook-automation"
   }
 }

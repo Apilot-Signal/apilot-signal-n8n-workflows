@@ -45,15 +45,15 @@ When you add a **Signed Webhook (JSON)** channel in Apilot Signal (**Settings ->
 
 Live `category` values emitted by Apilot Signal include `buybox`, `sellers`, `seller`, `map`, `listing`, `reviews`, `bsr`, `keyword`, `digest`, and `system`.
 
-## Quick Setup (n8n)
+## Quick Setup (n8n Cloud & Self-Hosted 2.0)
+
+None of the n8n templates require `$env` variables, so they work out of the box on both **n8n Cloud** and **self-hosted n8n 2.0**:
 
 1. In n8n, open **Workflows -> Import from File** and choose any JSON file under `n8n/`.
 2. Confirm **Options -> Raw Body** is enabled on the **Apilot Signed Webhook** node so HMAC hashes the exact request bytes.
-3. Set the required environment variables in your n8n instance:
-   - `APILOT_WEBHOOK_SECRET` (copied from Apilot Signal -> Delivery Channels -> Signed Webhook)
-   - Destination URLs used by your chosen template (such as `SLACK_CRITICAL_WEBHOOK_URL`, `INCIDENT_TRACKER_WEBHOOK_URL`, `MAP_COMPLIANCE_WEBHOOK_URL`, `SHEETS_OR_AUDIT_LOG_WEBHOOK_URL`, `SLACK_ESCALATION_WEBHOOK_URL`, `OPS_ONCALL_WEBHOOK_URL`, `AIRTABLE_OR_SHEETS_LEDGER_URL`, `COMPLIANCE_EMAIL_RELAY_URL`)
-   - Optional (Scale plan enrichment only): `APILOT_CLIENT_ID` and `APILOT_ACCESS_TOKEN`
-4. Activate the workflow and paste the production webhook URL into **Apilot Signal -> Settings -> Delivery Channels**.
+3. Open the **Verify HMAC** Code node and replace `REPLACE_WITH_APILOT_WEBHOOK_SECRET` with your channel signing secret from **Apilot Signal -> Settings -> Delivery Channels**.
+4. Open the **Destination Config** Set node and replace the `REPLACE_WITH_...` destination URLs (and optional Scale REST API `apilot_client_id` / `apilot_access_token` fields if using enrichment).
+5. Activate the workflow and paste the production webhook URL into **Apilot Signal -> Settings -> Delivery Channels**.
 
 ## Quick Setup (Make.com)
 
@@ -73,7 +73,7 @@ python3 scripts/send_test_webhook.py \
   --sample buybox
 ```
 
-Available `--sample` values: `buybox`, `map`, `listing`.
+Available `--sample` values: `buybox`, `map` (`price.undercut`), `suppression` (`buybox.suppressed`).
 
 ## Links & Documentation
 
