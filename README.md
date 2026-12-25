@@ -51,7 +51,7 @@ None of the n8n templates require `$env` variables, so they work out of the box 
 
 1. In n8n, open **Workflows -> Import from File** and choose any JSON file under `n8n/`.
 2. Confirm **Options -> Raw Body** is enabled on the **Apilot Signed Webhook** node so HMAC hashes the exact request bytes.
-3. Open the **Workflow Config** Set node (`Include Binary` enabled) and replace `REPLACE_WITH_APILOT_WEBHOOK_SECRET` plus the `https://example.com/replace-...` destination URLs.
+3. Open the **Workflow Config** Set node (`Include Other Input Fields` enabled) and replace `REPLACE_WITH_APILOT_WEBHOOK_SECRET` plus the `https://example.com/replace-...` destination URLs.
 4. For optional Scale REST API enrichment or authenticated ledger endpoints, attach n8n Header Auth / Custom Auth credentials directly on the HTTP Request node.
 5. Activate the workflow and paste the production webhook URL into **Apilot Signal -> Settings -> Delivery Channels**.
 
