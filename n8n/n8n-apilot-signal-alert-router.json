@@ -3,7 +3,7 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## Apilot Signal Alert Router (HMAC-SHA256 Verified)\n\n### How it works\nThis workflow receives signed JSON webhooks from **Apilot Signal**, verifies the `X-Apilot-Signature` HMAC-SHA256 digest over the exact raw request bytes with a 5-minute replay window, and routes Amazon marketplace alerts by live signal category:\n\n- **Critical / Buy Box / Sellers (`buybox`, `sellers`, `seller`, or `severity=critical`):** dispatches to Slack and an incident tracker webhook.\n- **MAP Violations (`map`):** forwards to a MAP compliance review queue.\n- **Catalog, BSR, Keyword & Review Diffs (`listing`, `bsr`, `keyword`, `reviews`):** logs to an audit webhook or spreadsheet relay.\n\n### Setup\n1. Open **Workflow Config** and replace `REPLACE_WITH_APILOT_WEBHOOK_SECRET` plus the four `https://example.com/replace-...` destination webhook URLs.\n2. Confirm **Options -> Raw Body** stays enabled on **Apilot Signed Webhook** and leave **Include Other Input Fields** enabled on **Workflow Config**.\n3. Activate the workflow and paste the Production Webhook URL into **Apilot Signal -> Settings -> Delivery Channels**.\n\nGuide: https://apilot.co/amazon-n8n-make-webhook-automation | Blueprints & test script: https://github.com/Apilot-Signal/apilot-signal-n8n-workflows",
+        "content": "## Apilot Signal Alert Router (HMAC-SHA256 Verified)\n\n### How it works\nThis workflow receives signed JSON webhooks from **Apilot Signal**, verifies the `X-Apilot-Signature` HMAC-SHA256 digest over the exact raw request bytes with a 5-minute replay window, optionally enriches each alert with live offer counts via the Scale REST API, and routes Amazon marketplace events to native integrations by live signal category:\n\n- **Critical / Buy Box / Sellers (`buybox`, `sellers`, `seller`, or `severity=critical`):** posts to Slack via the native Slack node and triggers a Jira/Linear incident webhook.\n- **MAP Violations (`map`):** appends structured evidence rows to Google Sheets (`MAP_Violations` tab) and sends a compliance email notice.\n- **Catalog, BSR, Keyword & Review Diffs (`listing`, `bsr`, `keyword`, `reviews`):** appends an audit trail row to Google Sheets (`Audit_Log` tab).\n\n### Setup\n1. Open **Workflow Config** and replace `REPLACE_WITH_APILOT_WEBHOOK_SECRET`, `slack_channel`, `incident_tracker_webhook_url`, `google_sheet_id`, and `compliance_email_to`.\n2. Attach your n8n credentials on **Send Slack Critical Alert**, **Log MAP Evidence to Google Sheets**, **Email MAP Compliance Notice**, and **Append Catalog Audit Row** (and optionally on **Enrich Live Snapshot** for Scale plans).\n3. Confirm **Options -> Raw Body** stays enabled on **Apilot Signed Webhook** and leave **Include Other Input Fields** enabled on **Workflow Config**.\n4. Activate the workflow and paste the Production Webhook URL into **Apilot Signal -> Settings -> Delivery Channels**.\n\nGuide: https://apilot.co/amazon-n8n-make-webhook-automation | Blueprints & test script: https://github.com/Apilot-Signal/apilot-signal-n8n-workflows",
         "height": 440,
         "width": 560,
         "color": 1
@@ -19,7 +19,23 @@
     },
     {
       "parameters": {
-        "content": "### 1. Receive & Configure\nKeep **Raw Body** enabled on the webhook node. Edit your signing secret and target URLs once in **Workflow Config** (keeps binary raw bytes intact for HMAC).",
+        "content": "## Video Walkthrough (2:29)\n\n@[youtube](wAEhE0G3DAE)\n\nStep-by-step setup of raw-body HMAC-SHA256 verification and Amazon alert routing in n8n.",
+        "height": 360,
+        "width": 480,
+        "color": 5
+      },
+      "id": "a1000001-0001-4001-8001-000000000014",
+      "name": "Sticky Note - Video Walkthrough",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        760,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 1. Receive & Configure\nKeep **Raw Body** enabled on the webhook node. Edit your signing secret, Slack channel, Google Sheet ID, incident URL, and compliance email once in **Workflow Config** (keeps binary raw bytes intact for HMAC).",
         "height": 260,
         "width": 540,
         "color": 7
@@ -35,9 +51,9 @@
     },
     {
       "parameters": {
-        "content": "### 2. Verify HMAC-SHA256 & Route\nValidates `X-Apilot-Timestamp` (within 300s), `X-Apilot-Event-Id`, and `X-Apilot-Signature` over `timestamp.event_id.raw_body`, strips the secret from output, and routes by live category.",
+        "content": "### 2. Verify HMAC-SHA256, Enrich & Route\nValidates `X-Apilot-Timestamp` (300s replay window), `X-Apilot-Event-Id`, and `X-Apilot-Signature` over `timestamp.event_id.raw_body`, strips the secret, optionally enriches via Scale REST API (`continueOnFail: true`), builds formatted alert copy, and routes by live signal category.",
         "height": 260,
-        "width": 540,
+        "width": 1020,
         "color": 7
       },
       "id": "a1000001-0001-4001-8001-000000000012",
@@ -45,15 +61,15 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        740,
+        720,
         310
       ]
     },
     {
       "parameters": {
-        "content": "### 3. Dispatch Downstream\nConnect Slack, Jira/Linear, your MAP compliance queue, and your audit log receiver. Remove any branch you do not need.",
-        "height": 640,
-        "width": 320,
+        "content": "### 3. Dispatch to Native Integrations\nConnect Slack, your Jira/Linear incident webhook, Google Sheets (`MAP_Violations` and `Audit_Log` tabs), and SMTP Email credentials. Remove any branch you do not need.",
+        "height": 920,
+        "width": 360,
         "color": 7
       },
       "id": "a1000001-0001-4001-8001-000000000013",
@@ -61,8 +77,8 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        1320,
-        140
+        1820,
+        100
       ]
     },
     {
@@ -95,9 +111,9 @@
               "type": "string"
             },
             {
-              "id": "cfg-slack-critical",
-              "name": "slack_critical_webhook_url",
-              "value": "https://example.com/replace-with-slack-critical-webhook",
+              "id": "cfg-slack-channel",
+              "name": "slack_channel",
+              "value": "#amazon-alerts",
               "type": "string"
             },
             {
@@ -107,15 +123,15 @@
               "type": "string"
             },
             {
-              "id": "cfg-map",
-              "name": "map_compliance_webhook_url",
-              "value": "https://example.com/replace-with-map-queue-webhook",
+              "id": "cfg-google-sheet",
+              "name": "google_sheet_id",
+              "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
               "type": "string"
             },
             {
-              "id": "cfg-audit",
-              "name": "audit_log_webhook_url",
-              "value": "https://example.com/replace-with-audit-log-webhook",
+              "id": "cfg-email-to",
+              "name": "compliance_email_to",
+              "value": "brand-ops@example.com",
               "type": "string"
             }
           ]
@@ -135,14 +151,45 @@
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "const crypto = require('crypto');\n\nconst secret = String($json.apilot_webhook_secret || '').trim();\nif (!secret || secret === 'REPLACE_WITH_APILOT_WEBHOOK_SECRET') {\n  throw new Error('Set apilot_webhook_secret in the Workflow Config node before activating.');\n}\n\nconst headers = Object.fromEntries(\n  Object.entries($json.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)])\n);\nconst timestamp = headers['x-apilot-timestamp'] || '';\nconst eventId = headers['x-apilot-event-id'] || '';\nconst signature = headers['x-apilot-signature'] || '';\n\nif (!timestamp || !eventId || !signature.startsWith('sha256=')) {\n  throw new Error('Missing required Apilot Signal webhook signature headers.');\n}\n\nconst tsNum = Number(timestamp);\nif (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {\n  throw new Error('Stale X-Apilot-Timestamp rejected (outside 5-minute replay window).');\n}\n\nif (!$binary || !$binary.data) {\n  throw new Error('Enable Raw Body on the webhook node so HMAC can hash the exact request bytes.');\n}\nconst rawBody = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n\nconst signedPayload = `${timestamp}.${eventId}.${rawBody}`;\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(signedPayload, 'utf8').digest('hex');\nconst a = Buffer.from(expected, 'utf8');\nconst b = Buffer.from(signature, 'utf8');\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n  throw new Error('Invalid X-Apilot-Signature digest.');\n}\n\nconst payload = typeof $json.body === 'object' && $json.body !== null\n  ? $json.body\n  : JSON.parse(rawBody);\nconst evidence = payload.evidence && typeof payload.evidence === 'object' ? payload.evidence : {};\nconst marketplace = String(payload.marketplace || evidence.marketplace || 'US').toUpperCase();\nconst asin = String(payload.asin || evidence.asin || '');\n\nreturn {\n  json: {\n    verified: true,\n    event_id: payload.event_id || eventId,\n    signal: payload.signal || '',\n    category: String(payload.category || '').toLowerCase(),\n    severity: String(payload.severity || 'info').toLowerCase(),\n    marketplace,\n    asin,\n    headline: payload.headline || '',\n    old_value: payload.old_value ?? '',\n    new_value: payload.new_value ?? '',\n    evidence,\n    created_at: payload.created_at || new Date().toISOString(),\n    portal_url: 'https://apilot.co/alerts',\n    slack_critical_webhook_url: $json.slack_critical_webhook_url,\n    incident_tracker_webhook_url: $json.incident_tracker_webhook_url,\n    map_compliance_webhook_url: $json.map_compliance_webhook_url,\n    audit_log_webhook_url: $json.audit_log_webhook_url\n  }\n};"
+        "jsCode": "const crypto = require('crypto');\n\nconst secret = String($json.apilot_webhook_secret || '').trim();\nif (!secret || secret === 'REPLACE_WITH_APILOT_WEBHOOK_SECRET') {\n  throw new Error('Set apilot_webhook_secret in the Workflow Config node before activating.');\n}\n\nconst headers = Object.fromEntries(\n  Object.entries($json.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)])\n);\nconst timestamp = headers['x-apilot-timestamp'] || '';\nconst eventId = headers['x-apilot-event-id'] || '';\nconst signature = headers['x-apilot-signature'] || '';\n\nif (!timestamp || !eventId || !signature.startsWith('sha256=')) {\n  throw new Error('Missing required Apilot Signal webhook signature headers.');\n}\n\nconst tsNum = Number(timestamp);\nif (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {\n  throw new Error('Stale X-Apilot-Timestamp rejected (outside 5-minute replay window).');\n}\n\nif (!$binary || !$binary.data) {\n  throw new Error('Enable Raw Body on the webhook node so HMAC can hash the exact request bytes.');\n}\nconst rawBody = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n\nconst signedPayload = `${timestamp}.${eventId}.${rawBody}`;\nconst expected = 'sha256=' + crypto.createHmac('sha256', secret).update(signedPayload, 'utf8').digest('hex');\nconst a = Buffer.from(expected, 'utf8');\nconst b = Buffer.from(signature, 'utf8');\nif (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {\n  throw new Error('Invalid X-Apilot-Signature digest.');\n}\n\nconst payload = typeof $json.body === 'object' && $json.body !== null\n  ? $json.body\n  : JSON.parse(rawBody);\nconst evidence = payload.evidence && typeof payload.evidence === 'object' ? payload.evidence : {};\nconst marketplace = String(payload.marketplace || evidence.marketplace || 'US').toUpperCase();\nconst asin = String(payload.asin || evidence.asin || '');\nconst hosts = {\n  US: 'www.amazon.com',\n  GB: 'www.amazon.co.uk',\n  CA: 'www.amazon.ca',\n  DE: 'www.amazon.de',\n  FR: 'www.amazon.fr',\n  IT: 'www.amazon.it',\n  ES: 'www.amazon.es'\n};\nconst amazonHost = hosts[marketplace] || 'www.amazon.com';\n\nreturn {\n  json: {\n    verified: true,\n    event_id: payload.event_id || eventId,\n    signal: payload.signal || '',\n    category: String(payload.category || '').toLowerCase(),\n    severity: String(payload.severity || 'info').toLowerCase(),\n    marketplace,\n    asin,\n    headline: payload.headline || '',\n    old_value: payload.old_value ?? '',\n    new_value: payload.new_value ?? '',\n    seller_id: evidence.seller_id || evidence.merchant_id || '',\n    evidence,\n    amazon_pdp_url: asin ? `https://${amazonHost}/dp/${asin}` : '',\n    created_at: payload.created_at || new Date().toISOString(),\n    portal_url: 'https://apilot.co/alerts',\n    map_report_url: 'https://apilot.co/reports/map',\n    slack_channel: $json.slack_channel || '#amazon-alerts',\n    incident_tracker_webhook_url: $json.incident_tracker_webhook_url,\n    google_sheet_id: $json.google_sheet_id,\n    compliance_email_to: $json.compliance_email_to || 'brand-ops@example.com'\n  }\n};"
       },
       "id": "a1000001-0001-4001-8001-000000000002",
       "name": "Verify HMAC-SHA256 & Normalize",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        800,
+        780,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://apilot.co/api/v1/products/{{ $json.marketplace }}/{{ $json.asin }}",
+        "options": {}
+      },
+      "id": "a1000001-0001-4001-8001-000000000015",
+      "name": "Enrich Live Snapshot (Optional Scale API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        420
+      ],
+      "continueOnFail": true,
+      "notes": "Optional (Scale plan): attach n8n Generic Credential (Custom Auth) sending ClientId and AccessToken headers."
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const base = $('Verify HMAC-SHA256 & Normalize').item.json;\nconst enriched = $json && !$json.error ? $json : {};\nconst title = enriched.title || base.evidence.title || base.asin || 'Amazon product';\nconst offerCount = enriched.offer_count ?? base.evidence.offer_count ?? 'n/a';\nconst observedUtc = base.created_at || new Date().toISOString();\n\nconst summaryMarkdown = [\n  `*[${base.severity.toUpperCase()}] ${base.marketplace} ${base.asin}: ${base.headline}*`,\n  `Product: ${title}`,\n  `Signal: ${base.signal} | Category: ${base.category} | Offers: ${offerCount}`,\n  `Old: ${base.old_value || 'n/a'} -> New: ${base.new_value || 'n/a'}`,\n  `Event: ${base.event_id} | Observed: ${observedUtc}`,\n  base.amazon_pdp_url ? `Amazon: ${base.amazon_pdp_url} | Portal: ${base.portal_url}` : `Portal: ${base.portal_url}`\n].join('\\n');\n\nconst emailSubject = `[Apilot MAP Alert] ${base.marketplace} ${base.asin}: ${base.new_value || base.signal}`;\nconst emailText = [\n  `Observed UTC: ${observedUtc}`,\n  `Event ID: ${base.event_id}`,\n  `Marketplace: ${base.marketplace}`,\n  `ASIN: ${base.asin}`,\n  `Product: ${title}`,\n  `Signal: ${base.signal}`,\n  `Old Value / Floor: ${base.old_value || 'n/a'}`,\n  `New Value / Offer: ${base.new_value || 'n/a'}`,\n  `Seller ID: ${base.seller_id || 'check portal'}`,\n  `Offer Count: ${offerCount}`,\n  `Headline: ${base.headline}`,\n  `Amazon PDP: ${base.amazon_pdp_url || 'n/a'}`,\n  `MAP Report: ${base.map_report_url}`\n].join('\\n');\n\nreturn {\n  json: {\n    observed_utc: observedUtc,\n    event_id: base.event_id,\n    marketplace: base.marketplace,\n    asin: base.asin,\n    title,\n    category: base.category,\n    signal: base.signal,\n    severity: base.severity,\n    headline: base.headline,\n    old_value: String(base.old_value ?? ''),\n    new_value: String(base.new_value ?? ''),\n    seller_id: String(base.seller_id || ''),\n    offer_count: String(offerCount),\n    amazon_pdp_url: base.amazon_pdp_url,\n    portal_url: base.portal_url,\n    map_report_url: base.map_report_url,\n    summary_markdown: summaryMarkdown,\n    email_subject: emailSubject,\n    email_text: emailText,\n    slack_channel: base.slack_channel,\n    incident_tracker_webhook_url: base.incident_tracker_webhook_url,\n    google_sheet_id: base.google_sheet_id,\n    compliance_email_to: base.compliance_email_to\n  }\n};"
+      },
+      "id": "a1000001-0001-4001-8001-000000000016",
+      "name": "Build Enriched Alert Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
         420
       ]
     },
@@ -230,26 +277,28 @@
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3,
       "position": [
-        1060,
+        1560,
         420
       ]
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "={{ $json.slack_critical_webhook_url }}",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ text: `[${$json.severity.toUpperCase()}] ${$json.marketplace} ${$json.asin}: ${$json.headline}\\nOld: ${$json.old_value} -> New: ${$json.new_value}\\nSignal: ${$json.signal} | Event: ${$json.event_id}\\nPortal: ${$json.portal_url}` }) }}",
-        "options": {}
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "={{ $json.slack_channel }}"
+        },
+        "text": "={{ $json.summary_markdown }}",
+        "otherOptions": {}
       },
       "id": "a1000001-0001-4001-8001-000000000004",
-      "name": "Slack Critical Alert",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "name": "Send Slack Critical Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
       "position": [
-        1380,
-        220
+        1880,
+        180
       ]
     },
     {
@@ -258,52 +307,90 @@
         "url": "={{ $json.incident_tracker_webhook_url }}",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ title: `[Apilot ${$json.marketplace}] ${$json.asin}: ${$json.signal}`, severity: $json.severity, description: `${$json.headline}\\nOld: ${$json.old_value}\\nNew: ${$json.new_value}\\nObserved: ${$json.created_at}\\nLink: ${$json.portal_url}`, external_id: $json.event_id }) }}",
+        "jsonBody": "={{ JSON.stringify({ title: `[Apilot ${$json.marketplace}] ${$json.asin}: ${$json.signal}`, severity: $json.severity, description: `${$json.headline}\\nProduct: ${$json.title}\\nOld: ${$json.old_value}\\nNew: ${$json.new_value}\\nOffers: ${$json.offer_count}\\nObserved: ${$json.observed_utc}\\nLink: ${$json.portal_url}`, external_id: $json.event_id }) }}",
         "options": {}
       },
       "id": "a1000001-0001-4001-8001-000000000005",
-      "name": "Jira / Linear Incident Webhook",
+      "name": "Create Jira / Linear Incident Webhook",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1380,
-        360
+        1880,
+        340
       ]
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "={{ $json.map_compliance_webhook_url }}",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ event_id: $json.event_id, observed_at: $json.created_at, marketplace: $json.marketplace, asin: $json.asin, signal: $json.signal, old_value: $json.old_value, new_value: $json.new_value, headline: $json.headline, portal_url: 'https://apilot.co/reports/map' }) }}",
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.google_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "MAP_Violations"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
         "options": {}
       },
       "id": "a1000001-0001-4001-8001-000000000006",
-      "name": "MAP Review Queue",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "name": "Log MAP Evidence to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
       "position": [
-        1380,
-        500
+        1880,
+        520
       ]
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "={{ $json.audit_log_webhook_url }}",
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ event_id: $json.event_id, observed_at: $json.created_at, category: $json.category, signal: $json.signal, severity: $json.severity, marketplace: $json.marketplace, asin: $json.asin, headline: $json.headline, old_value: $json.old_value, new_value: $json.new_value, portal_url: $json.portal_url }) }}",
+        "fromEmail": "alerts@example.com",
+        "toEmail": "={{ $json.compliance_email_to }}",
+        "subject": "={{ $json.email_subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.email_text }}",
+        "options": {}
+      },
+      "id": "a1000001-0001-4001-8001-000000000017",
+      "name": "Email MAP Compliance Notice",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1880,
+        680
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.google_sheet_id }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Audit_Log"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
         "options": {}
       },
       "id": "a1000001-0001-4001-8001-000000000007",
-      "name": "Audit Log (Sheets / Postgres Proxy)",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "name": "Append Catalog Audit Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
       "position": [
-        1380,
-        640
+        1880,
+        860
       ]
     }
   ],
@@ -334,6 +421,28 @@
       "main": [
         [
           {
+            "node": "Enrich Live Snapshot (Optional Scale API)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrich Live Snapshot (Optional Scale API)": {
+      "main": [
+        [
+          {
+            "node": "Build Enriched Alert Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Enriched Alert Context": {
+      "main": [
+        [
+          {
             "node": "Route by Alert Category",
             "type": "main",
             "index": 0
@@ -345,26 +454,31 @@
       "main": [
         [
           {
-            "node": "Slack Critical Alert",
+            "node": "Send Slack Critical Alert",
             "type": "main",
             "index": 0
           },
           {
-            "node": "Jira / Linear Incident Webhook",
+            "node": "Create Jira / Linear Incident Webhook",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "MAP Review Queue",
+            "node": "Log MAP Evidence to Google Sheets",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Email MAP Compliance Notice",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Audit Log (Sheets / Postgres Proxy)",
+            "node": "Append Catalog Audit Row",
             "type": "main",
             "index": 0
           }
@@ -376,7 +490,7 @@
     "executionOrder": "v1"
   },
   "meta": {
-    "template": "apilot-signal-alert-router-v3",
+    "template": "apilot-signal-alert-router-v4",
     "docs_url": "https://apilot.co/amazon-n8n-make-webhook-automation"
   }
 }

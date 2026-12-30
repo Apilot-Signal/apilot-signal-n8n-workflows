@@ -19,6 +19,22 @@
     },
     {
       "parameters": {
+        "content": "## Video Walkthrough (2:29)\n\n@[youtube](wAEhE0G3DAE)\n\nStep-by-step setup of raw-body HMAC-SHA256 verification and Amazon alert automation in n8n.",
+        "height": 360,
+        "width": 480,
+        "color": 5
+      },
+      "id": "c3000003-0003-4003-8003-000000000014",
+      "name": "Sticky Note - Video Walkthrough",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        760,
+        -160
+      ]
+    },
+    {
+      "parameters": {
         "content": "### 1. Receive & Configure\nKeep **Raw Body** enabled on the webhook node. Set your signing secret and target URLs once in **Workflow Config** (preserves binary raw bytes for HMAC).",
         "height": 260,
         "width": 540,
@@ -222,7 +238,7 @@
     "executionOrder": "v1"
   },
   "meta": {
-    "template": "apilot-map-violation-evidence-ledger-v3",
+    "template": "apilot-map-violation-evidence-ledger-v4",
     "docs_url": "https://apilot.co/amazon-n8n-make-webhook-automation"
   }
 }

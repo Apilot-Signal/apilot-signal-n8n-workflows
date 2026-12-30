@@ -8,9 +8,9 @@ Every template verifies Apilot Signal's **HMAC-SHA256** webhook signature over t
 
 | File | Platform | Purpose |
 | --- | --- | --- |
-| [`n8n/n8n-apilot-signal-alert-router.json`](n8n/n8n-apilot-signal-alert-router.json) | n8n | Verifies HMAC-SHA256 and routes `buybox` / `sellers` / `seller` / `critical` alerts to Slack + incident tickets, `map` alerts to a compliance queue, and all other diffs to an audit log. |
-| [`n8n/n8n-apilot-buybox-hijacker-escalation.json`](n8n/n8n-apilot-buybox-hijacker-escalation.json) | n8n | Filters Buy Box takeovers, unauthorized seller entries, and listing suppressions; optionally enriches with `GET /api/v1/products/{marketplace}/{asin}` (Scale plan); dispatches Slack Block Kit + on-call webhook alerts. |
-| [`n8n/n8n-apilot-map-violation-evidence-ledger.json`](n8n/n8n-apilot-map-violation-evidence-ledger.json) | n8n | Filters MAP violations and price undercuts, builds structured UTC evidence rows with live Amazon PDP links, appends to Airtable / Google Sheets, and dispatches a compliance summary. |
+| [`n8n/n8n-apilot-signal-alert-router.json`](n8n/n8n-apilot-signal-alert-router.json) | n8n | Verifies HMAC-SHA256, optionally enriches via `GET /api/v1/products/{marketplace}/{asin}` (Scale plan), and routes `buybox` / `sellers` / `seller` / `critical` alerts to native Slack + Jira/Linear incident webhook, `map` alerts to Google Sheets (`MAP_Violations`) + SMTP compliance email, and remaining diffs to Google Sheets (`Audit_Log`). Includes embedded 2:29 YouTube walkthrough (`@[youtube](wAEhE0G3DAE)`). |
+| [`n8n/n8n-apilot-buybox-hijacker-escalation.json`](n8n/n8n-apilot-buybox-hijacker-escalation.json) | n8n | Filters Buy Box takeovers, unauthorized seller entries, and listing suppressions; optionally enriches with `GET /api/v1/products/{marketplace}/{asin}` (Scale plan); dispatches Slack Block Kit + on-call webhook alerts. Includes embedded 2:29 YouTube walkthrough (`@[youtube](wAEhE0G3DAE)`). |
+| [`n8n/n8n-apilot-map-violation-evidence-ledger.json`](n8n/n8n-apilot-map-violation-evidence-ledger.json) | n8n | Filters MAP violations and price undercuts, builds structured UTC evidence rows with live Amazon PDP links, appends to Airtable / Google Sheets, and dispatches a compliance summary. Includes embedded 2:29 YouTube walkthrough (`@[youtube](wAEhE0G3DAE)`). |
 | [`make/make-apilot-signal-webhook-blueprint.json`](make/make-apilot-signal-webhook-blueprint.json) | Make.com | Custom Webhook with JSON pass-through + HMAC-SHA256 verification filter + Router splitting critical / Buy Box / seller / MAP events from standard catalog, keyword, and review diffs. |
 
 ## Webhook Signing Contract
@@ -51,9 +51,11 @@ None of the n8n templates require `$env` variables, so they work out of the box 
 
 1. In n8n, open **Workflows -> Import from File** and choose any JSON file under `n8n/`.
 2. Confirm **Options -> Raw Body** is enabled on the **Apilot Signed Webhook** node so HMAC hashes the exact request bytes.
-3. Open the **Workflow Config** Set node (`Include Other Input Fields` enabled) and replace `REPLACE_WITH_APILOT_WEBHOOK_SECRET` plus the `https://example.com/replace-...` destination URLs.
-4. For optional Scale REST API enrichment or authenticated ledger endpoints, attach n8n Header Auth / Custom Auth credentials directly on the HTTP Request node.
+3. Open the **Workflow Config** Set node (`Include Other Input Fields` enabled) and replace `REPLACE_WITH_APILOT_WEBHOOK_SECRET` plus the placeholder values (`slack_channel`, `google_sheet_id`, `compliance_email_to`, or `https://example.com/replace-...` destination URLs).
+4. Attach n8n credentials on native **Slack**, **Google Sheets**, **Send Email**, and (optional) **Scale REST API** enrichment / authenticated ledger HTTP Request nodes as needed.
 5. Activate the workflow and paste the production webhook URL into **Apilot Signal -> Settings -> Delivery Channels**.
+
+Prefer a visual walkthrough? [Watch the 2:29 n8n & Make signed webhook video on YouTube](https://youtu.be/wAEhE0G3DAE) (also embedded inside each n8n workflow canvas).
 
 ## Quick Setup (Make.com)
 
